@@ -15,8 +15,6 @@
 //!   `System Volume Information` or parts of `WindowsApps`); the MFT sees their contents.
 //! - Files created or deleted between the two scans (logs, browser caches, the page file).
 //! - Entries the MFT cannot link to a live parent end up in "Unlinked items".
-//! - Allocated sizes of WOF-compressed system files differ: the folder walk reports the
-//!   compressed allocation, the MFT the size of the unnamed data stream.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::cast_precision_loss)]
 

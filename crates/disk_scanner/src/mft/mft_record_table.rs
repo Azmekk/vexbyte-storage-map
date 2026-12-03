@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use super::attributes::attribute_list::parse_attribute_list;
-use super::attributes::data::{UnnamedDataSizes, unnamed_data_sizes};
+use super::attributes::data::{
+    UnnamedDataSizes, unnamed_data_sizes, wof_compressed_data_allocated_size,
+};
 use super::attributes::file_name::parse_file_name;
 use super::attributes::reparse_point::parse_reparse_tag;
 use super::attributes::standard_information::parse_standard_information;
@@ -11,6 +13,7 @@ use super::attributes::{
 };
 use super::file_record::{FileRecordHeader, prepare_file_record};
 use super::file_reference::FileReference;
+use super::ntfs_file_attributes::REPARSE_TAG_WOF;
 
 const IN_USE: u8 = 1 << 0;
 const IS_DIRECTORY: u8 = 1 << 1;
@@ -67,6 +70,16 @@ struct ExtensionDataSizes {
     sizes: UnnamedDataSizes,
 }
 
+/// The allocated size of a `WofCompressedData` stream, found in a base or extension record and
+/// applied to the base record once every record has been read. Kept apart from
+/// `RecordSummary` because only a few files are WOF-compressed.
+#[derive(Debug, Clone, Copy)]
+struct WofCompressedSize {
+    owner: FileReference,
+    source_record: u32,
+    allocated_size: u64,
+}
+
 /// Running totals while records are read, for progress reporting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RecordTotals {
@@ -81,6 +94,7 @@ pub(crate) struct MftRecordTable {
     names: Vec<CollectedName>,
     name_text: String,
     extension_data_sizes: Vec<ExtensionDataSizes>,
+    wof_compressed_sizes: Vec<WofCompressedSize>,
     /// `(base, extension)` pairs from resident `$ATTRIBUTE_LIST`s. An extension record whose
     /// base lists its extensions but not this one is a stale leftover and is ignored.
     listed_extension_records: HashSet<(u64, u64)>,
@@ -98,6 +112,7 @@ impl MftRecordTable {
             names: Vec::with_capacity(record_count),
             name_text: String::with_capacity(record_count * 16),
             extension_data_sizes: Vec::new(),
+            wof_compressed_sizes: Vec::new(),
             listed_extension_records: HashSet::new(),
             bases_with_resident_attribute_list: HashSet::new(),
             skipped_record_count: 0,
@@ -207,6 +222,14 @@ impl MftRecordTable {
                 _ => {
                     if let Some(sizes) = unnamed_data_sizes(&attribute) {
                         summary.data_sizes = sizes;
+                    } else if let Some(allocated_size) =
+                        wof_compressed_data_allocated_size(&attribute)
+                    {
+                        self.wof_compressed_sizes.push(WofCompressedSize {
+                            owner,
+                            source_record: u32::try_from(owner.record_number()).unwrap_or(u32::MAX),
+                            allocated_size,
+                        });
                     }
                 }
             }
@@ -244,6 +267,12 @@ impl MftRecordTable {
                     owner,
                     source_record: u32::try_from(record_number).unwrap_or(u32::MAX),
                     sizes,
+                });
+            } else if let Some(allocated_size) = wof_compressed_data_allocated_size(&attribute) {
+                self.wof_compressed_sizes.push(WofCompressedSize {
+                    owner,
+                    source_record: u32::try_from(record_number).unwrap_or(u32::MAX),
+                    allocated_size,
                 });
             }
         }
@@ -295,14 +324,32 @@ impl MftRecordTable {
             })
     }
 
-    /// Applies the contents of extension records to their base records and counts the names
-    /// of every record. Must run after all records were added.
+    /// Applies the contents of extension records to their base records, gives WOF-compressed
+    /// files the size of their compressed stream, and counts the names of every record. Must
+    /// run after all records were added.
     pub(crate) fn merge_extension_records(&mut self) {
         for extension in std::mem::take(&mut self.extension_data_sizes) {
             let belongs_to_owner = self.is_live_reference(extension.owner)
                 && self.is_listed_by_owner(extension.owner, extension.source_record);
             if belongs_to_owner && let Ok(slot) = usize::try_from(extension.owner.record_number()) {
                 self.records[slot].data_sizes = extension.sizes;
+            }
+        }
+
+        // The unnamed stream of a WOF-compressed file is a sparse stub with nothing allocated;
+        // the space the file takes is that of its WofCompressedData stream. Other files can
+        // carry a stream of that name too, but only the WOF reparse point makes it the content.
+        for compressed in std::mem::take(&mut self.wof_compressed_sizes) {
+            let belongs_to_owner = self.is_live_reference(compressed.owner)
+                && self.is_listed_by_owner(compressed.owner, compressed.source_record);
+            if !belongs_to_owner {
+                continue;
+            }
+            if let Ok(slot) = usize::try_from(compressed.owner.record_number())
+                && let Some(record) = self.records.get_mut(slot)
+                && record.reparse_tag() == Some(REPARSE_TAG_WOF)
+            {
+                record.data_sizes.allocated_size = compressed.allocated_size;
             }
         }
 

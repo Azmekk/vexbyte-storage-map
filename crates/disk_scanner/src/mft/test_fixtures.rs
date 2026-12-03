@@ -23,6 +23,7 @@ const FIRST_ATTRIBUTE_OFFSET: usize = 56;
 const RECORD_IN_USE_FLAG: u16 = 1;
 const RECORD_IS_DIRECTORY_FLAG: u16 = 2;
 const ATTRIBUTE_COMPRESSED_FLAG: u16 = 0x0001;
+const ATTRIBUTE_SPARSE_FLAG: u16 = 0x8000;
 
 fn align_to_eight(length: usize) -> usize {
     length.next_multiple_of(8)
@@ -111,6 +112,7 @@ impl RecordBuilder {
     ) -> Self {
         let attribute = non_resident_attribute(&NonResidentAttribute {
             type_code: DATA_TYPE,
+            name: "",
             flags: 0,
             starting_virtual_cluster,
             allocated_size,
@@ -129,12 +131,48 @@ impl RecordBuilder {
     ) -> Self {
         let attribute = non_resident_attribute(&NonResidentAttribute {
             type_code: DATA_TYPE,
+            name: "",
             flags: ATTRIBUTE_COMPRESSED_FLAG,
             starting_virtual_cluster: 0,
             allocated_size,
             data_size,
             total_allocated_size: Some(total_allocated_size),
             encoded_runs: &[0x11, 0x04, 0x20, 0x00],
+        });
+        self.with_attribute(attribute)
+    }
+
+    /// An unnamed stream with the sparse flag, of which only `total_allocated_size` bytes are
+    /// backed by clusters.
+    pub(crate) fn sparse_non_resident_data(
+        self,
+        data_size: u64,
+        total_allocated_size: u64,
+    ) -> Self {
+        let attribute = non_resident_attribute(&NonResidentAttribute {
+            type_code: DATA_TYPE,
+            name: "",
+            flags: ATTRIBUTE_SPARSE_FLAG,
+            starting_virtual_cluster: 0,
+            allocated_size: data_size.next_multiple_of(4096),
+            data_size,
+            total_allocated_size: Some(total_allocated_size),
+            encoded_runs: &[0x01, 0x10, 0x00],
+        });
+        self.with_attribute(attribute)
+    }
+
+    /// The `WofCompressedData` stream that holds the content of a WOF-compressed file.
+    pub(crate) fn wof_compressed_data(self, allocated_size: u64, data_size: u64) -> Self {
+        let attribute = non_resident_attribute(&NonResidentAttribute {
+            type_code: DATA_TYPE,
+            name: "WofCompressedData",
+            flags: 0,
+            starting_virtual_cluster: 0,
+            allocated_size,
+            data_size,
+            total_allocated_size: None,
+            encoded_runs: &[0x11, 0x01, 0x30, 0x00],
         });
         self.with_attribute(attribute)
     }
@@ -155,6 +193,7 @@ impl RecordBuilder {
         let value = attribute_list_value(entries);
         let attribute = non_resident_attribute(&NonResidentAttribute {
             type_code: ATTRIBUTE_LIST_TYPE,
+            name: "",
             flags: 0,
             starting_virtual_cluster: 0,
             allocated_size: 4096,
@@ -242,6 +281,7 @@ fn attribute_list_value(entries: &[(u32, u64, FileReference)]) -> Vec<u8> {
 
 struct NonResidentAttribute<'runs> {
     type_code: u32,
+    name: &'runs str,
     flags: u16,
     starting_virtual_cluster: u64,
     allocated_size: u64,
@@ -256,7 +296,9 @@ fn non_resident_attribute(description: &NonResidentAttribute<'_>) -> Vec<u8> {
     } else {
         64
     };
-    let length = align_to_eight(header_length + description.encoded_runs.len());
+    let name_bytes = utf16_bytes(description.name);
+    let runs_offset = align_to_eight(header_length + name_bytes.len());
+    let length = align_to_eight(runs_offset + description.encoded_runs.len());
     let cluster_count = description.allocated_size.div_ceil(4096).max(1);
     let last_virtual_cluster = description.starting_virtual_cluster + cluster_count - 1;
 
@@ -264,11 +306,12 @@ fn non_resident_attribute(description: &NonResidentAttribute<'_>) -> Vec<u8> {
     attribute[0..4].copy_from_slice(&description.type_code.to_le_bytes());
     attribute[4..8].copy_from_slice(&(length as u32).to_le_bytes());
     attribute[8] = 1;
+    attribute[9] = description.name.encode_utf16().count() as u8;
     attribute[10..12].copy_from_slice(&(header_length as u16).to_le_bytes());
     attribute[12..14].copy_from_slice(&description.flags.to_le_bytes());
     attribute[16..24].copy_from_slice(&description.starting_virtual_cluster.to_le_bytes());
     attribute[24..32].copy_from_slice(&last_virtual_cluster.to_le_bytes());
-    attribute[32..34].copy_from_slice(&(header_length as u16).to_le_bytes());
+    attribute[32..34].copy_from_slice(&(runs_offset as u16).to_le_bytes());
     if description.flags & ATTRIBUTE_COMPRESSED_FLAG != 0 {
         attribute[34..36].copy_from_slice(&4_u16.to_le_bytes());
     }
@@ -278,7 +321,8 @@ fn non_resident_attribute(description: &NonResidentAttribute<'_>) -> Vec<u8> {
     if let Some(total_allocated_size) = description.total_allocated_size {
         attribute[64..72].copy_from_slice(&total_allocated_size.to_le_bytes());
     }
-    attribute[header_length..header_length + description.encoded_runs.len()]
+    attribute[header_length..header_length + name_bytes.len()].copy_from_slice(&name_bytes);
+    attribute[runs_offset..runs_offset + description.encoded_runs.len()]
         .copy_from_slice(description.encoded_runs);
     attribute
 }

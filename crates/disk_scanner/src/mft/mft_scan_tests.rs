@@ -336,6 +336,63 @@ fn builds_the_tree_of_a_synthesized_volume() {
     }
 }
 
+/// A file after `compact /exe:xpress4k`, as `fsutil file layout` shows it: sparse and a reparse
+/// point with the WOF tag, an unnamed stream with nothing allocated and the content in
+/// `WofCompressedData`. A file that only happens to have a stream of that name keeps its size.
+#[test]
+fn a_wof_compressed_file_takes_the_space_of_its_compressed_stream() {
+    const SPARSE_AND_REPARSE_POINT: u32 = 0x620;
+    const WOF_TAG: u32 = 0x8000_0017;
+    let root = FileReference::from_parts(5, 5);
+    let records = [
+        (
+            5,
+            RecordBuilder::new(5)
+                .directory()
+                .file_name(root, Win32AndDos, ".")
+                .build(),
+        ),
+        (
+            16,
+            RecordBuilder::new(1)
+                .standard_information(0, SPARSE_AND_REPARSE_POINT)
+                .file_name(root, Win32AndDos, "sample.bin")
+                .sparse_non_resident_data(2_600_000, 0)
+                .wof_compressed_data(180_224, 179_701)
+                .reparse_point(WOF_TAG)
+                .build(),
+        ),
+        (
+            17,
+            RecordBuilder::new(1)
+                .file_name(root, Win32AndDos, "unrelated.bin")
+                .non_resident_data(0, 8192, 8000, &[0x11, 0x02, 0x30, 0x00])
+                .wof_compressed_data(4096, 100)
+                .build(),
+        ),
+    ];
+
+    let mut table = MftRecordTable::with_record_count(18);
+    for (record_number, mut record) in records {
+        table.add_record(record_number, &mut record);
+    }
+    table.merge_extension_records();
+    let tree = build_tree_from_records(&table, PathBuf::from("X:\\"), 1);
+
+    let sample = tree.node(child(&tree, tree.root(), "sample.bin")).unwrap();
+    assert_eq!(sample.logical_size(), 2_600_000);
+    assert_eq!(sample.allocated_size(), 180_224);
+    assert!(
+        !sample.flags().contains(NodeFlags::SPARSE),
+        "its content is real, only compressed"
+    );
+    let unrelated = tree
+        .node(child(&tree, tree.root(), "unrelated.bin"))
+        .unwrap();
+    assert_eq!(unrelated.allocated_size(), 8192);
+    assert_eq!(tree.node(tree.root()).unwrap().logical_size(), 2_608_000);
+}
+
 /// What a long-lived Windows system drive looks like: `$MFT` needs an extension record, and
 /// its `$ATTRIBUTE_LIST` lives in its own cluster although it is only a few entries long.
 /// Record 0 maps the first 16 records; the extension record maps the rest, so the scan can only

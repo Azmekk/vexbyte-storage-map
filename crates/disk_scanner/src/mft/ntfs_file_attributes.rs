@@ -18,7 +18,7 @@ const REPARSE_TAG_LX_SYMLINK: u32 = 0xA000_001D;
 /// Windows Overlay Filter compression (`compact /exe`, `CompactOS`). The real content sits in the
 /// `WofCompressedData` stream and the unnamed stream is an empty sparse stub, so the file must
 /// not count as sparse: that would shrink it to nothing in folder totals.
-const REPARSE_TAG_WOF: u32 = 0x8000_0017;
+pub(crate) const REPARSE_TAG_WOF: u32 = 0x8000_0017;
 /// Name surrogate tags (junctions, mount points, symlinks) stand for another location.
 const REPARSE_TAG_NAME_SURROGATE_BIT: u32 = 0x2000_0000;
 

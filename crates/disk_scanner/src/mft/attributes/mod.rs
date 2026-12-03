@@ -53,6 +53,23 @@ impl<'record> RawAttribute<'record> {
         self.name_length() == 0
     }
 
+    /// Whether the attribute's name, stored as UTF-16 at the name offset, is `expected`.
+    pub(crate) fn has_name(&self, expected: &str) -> bool {
+        let name_byte_length = usize::from(self.name_length()) * 2;
+        let Some(name_offset) = read_u16(self.bytes, 10).map(usize::from) else {
+            return false;
+        };
+        let Some(name_bytes) = self.bytes.get(name_offset..name_offset + name_byte_length) else {
+            return false;
+        };
+        name_bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .eq(expected.encode_utf16())
+    }
+
     fn flags(&self) -> u16 {
         read_u16(self.bytes, 12).unwrap_or(0)
     }
@@ -154,6 +171,22 @@ mod tests {
         assert_eq!(attributes[1].type_code, DATA_TYPE);
         assert_eq!(attributes[1].resident_value(), Some(b"hello".as_slice()));
         assert!(attributes[1].is_unnamed());
+    }
+
+    #[test]
+    fn compares_attribute_names() {
+        let mut record = RecordBuilder::new(1)
+            .named_resident_data("Zone.Identifier", &[1; 26])
+            .resident_data(b"hello")
+            .build();
+        let header = prepare_file_record(&mut record).unwrap();
+
+        let attributes: Vec<_> = attributes_of(&record, &header).collect();
+
+        assert!(attributes[0].has_name("Zone.Identifier"));
+        assert!(!attributes[0].has_name("Zone.Identifie"));
+        assert!(!attributes[0].has_name("WofCompressedData"));
+        assert!(attributes[1].has_name(""));
     }
 
     #[test]
