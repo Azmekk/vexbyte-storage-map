@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8 - 2026-12-03
+### What's new
+- The app now looks for a new version every time it starts and every 10 minutes while it is open, instead of at most once a day, so you hear about updates right away. "Later" hides the prompt until you next start the app.
+
 ## 0.2.7 - 2026-12-03
 ### What's new
 - The fast scan no longer hides your user folder. Folders that Windows tags with extra security information, such as `C:\Users\<you>`, `Downloads` or folders you created, were mistaken for online-only cloud folders, so the treemap showed `Users` as one empty block and their contents were left out. They now show normally, and the cloud file counts in the scan details are no longer inflated.
