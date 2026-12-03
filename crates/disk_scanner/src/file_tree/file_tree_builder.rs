@@ -523,6 +523,35 @@ mod tests {
     }
 
     #[test]
+    fn sparse_files_add_only_their_bytes_on_disk_to_folder_sizes() {
+        let reserved = 500 * 1024 * 1024 * 1024;
+        let written = 2 * 1024 * 1024 * 1024;
+        let mut builder = FileTreeBuilder::new(PathBuf::from("root"), DirectoryKey::new(0));
+        builder.add_entry(&directory_entry("Cache", 0, 1));
+        builder.add_entry(&NewEntry {
+            allocated_size: written,
+            flags: NodeFlags::SPARSE,
+            ..file_entry("reserved.db", 1, reserved)
+        });
+        builder.add_entry(&file_entry("notes.txt", 0, 100));
+
+        let tree = builder.finish();
+        let cache = find_child(&tree, tree.root(), "Cache");
+        let sparse_file = find_child(&tree, cache, "reserved.db");
+
+        assert_eq!(tree.node(cache).unwrap().logical_size(), written);
+        assert_eq!(
+            tree.node(tree.root()).unwrap().logical_size(),
+            written + 100
+        );
+        assert_eq!(
+            tree.node(sparse_file).unwrap().logical_size(),
+            reserved,
+            "the file itself keeps reporting its real length"
+        );
+    }
+
+    #[test]
     fn moves_entries_with_unknown_parents_into_unlinked_items() {
         let mut builder = FileTreeBuilder::new(PathBuf::from("root"), DirectoryKey::new(0));
         builder.add_entry(&file_entry("orphan.txt", 99, 10));

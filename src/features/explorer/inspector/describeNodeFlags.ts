@@ -42,7 +42,8 @@ function flagBadges(): NodeFlagBadge[] {
     {
       key: "sparse",
       label: "Sparse",
-      explanation: "Empty regions of this file take no space on disk.",
+      explanation:
+        "Empty regions of this file take no space on disk. Only the bytes on disk count toward the sizes shown here.",
       tone: "neutral",
     },
     {

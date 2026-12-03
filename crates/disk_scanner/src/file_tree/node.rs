@@ -194,13 +194,17 @@ impl Node {
     }
 
     /// The logical size this node adds to its parent: zero for a hard link counted elsewhere,
-    /// and for a cloud placeholder only the bytes that are on this disk, so a folder of
-    /// online-only files is as small as the space it really takes.
+    /// and for a cloud placeholder or a sparse file only the bytes that are on this disk, so a
+    /// folder of online-only files, or one holding a sparse file that reserves hundreds of
+    /// gigabytes it never wrote, is as small as the space it really takes.
     #[must_use]
     pub fn counted_logical_size(&self) -> u64 {
         if self.flags.contains(NodeFlags::HARD_LINK_COUNTED_ELSEWHERE) {
             0
-        } else if self.flags.contains(NodeFlags::CLOUD_PLACEHOLDER) {
+        } else if self
+            .flags
+            .intersects(NodeFlags::CLOUD_PLACEHOLDER | NodeFlags::SPARSE)
+        {
             self.logical_size.min(self.allocated_size)
         } else {
             self.logical_size
