@@ -10,7 +10,6 @@ const SYSTEM: u32 = 0x0000_0004;
 const SPARSE_FILE: u32 = 0x0000_0200;
 const COMPRESSED: u32 = 0x0000_0800;
 const OFFLINE: u32 = 0x0000_1000;
-const RECALL_ON_OPEN: u32 = 0x0004_0000;
 const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 
 const REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
@@ -40,10 +39,15 @@ pub(crate) fn node_flags_from_ntfs_attributes(
     );
     flags.set(NodeFlags::COMPRESSED, file_attributes & COMPRESSED != 0);
 
+    // 0x40000 is not used here although Win32 reports it as FILE_ATTRIBUTE_RECALL_ON_OPEN: on
+    // disk the same bit is FILE_ATTRIBUTE_EA, set on any record with extended attributes (Smart
+    // App Control puts `$KERNEL.SMARTLOCKER.ORIGINCLAIM` on user folders), and Win32 hides that
+    // meaning. An unpopulated cloud folder has no children in the MFT, so it shows up as an empty
+    // folder even without the flag.
     let cloud_attributes = if is_directory {
-        RECALL_ON_OPEN | OFFLINE
+        OFFLINE
     } else {
-        RECALL_ON_OPEN | OFFLINE | RECALL_ON_DATA_ACCESS
+        OFFLINE | RECALL_ON_DATA_ACCESS
     };
     flags.set(
         NodeFlags::CLOUD_PLACEHOLDER,
@@ -80,6 +84,9 @@ pub(crate) fn ntfs_time_to_system_time(ntfs_ticks: u64) -> SystemTime {
 mod tests {
     use super::*;
 
+    /// `FILE_ATTRIBUTE_EA` as stored in `$STANDARD_INFORMATION`.
+    const HAS_EXTENDED_ATTRIBUTES: u32 = 0x0004_0000;
+
     #[test]
     fn maps_attributes_and_reparse_tags() {
         assert_eq!(
@@ -98,6 +105,32 @@ mod tests {
             node_flags_from_ntfs_attributes(RECALL_ON_DATA_ACCESS, Some(0x9000_601A), true),
             NodeFlags::empty(),
             "a synced cloud folder is an ordinary folder"
+        );
+    }
+
+    #[test]
+    fn extended_attributes_do_not_make_a_cloud_placeholder() {
+        let directory = 0x0000_0010;
+        let archive = 0x0000_0020;
+
+        assert_eq!(
+            node_flags_from_ntfs_attributes(directory | HAS_EXTENDED_ATTRIBUTES, None, true),
+            NodeFlags::empty(),
+            "a user folder with a Smart App Control origin claim is an ordinary folder"
+        );
+        assert_eq!(
+            node_flags_from_ntfs_attributes(archive | HAS_EXTENDED_ATTRIBUTES, None, false),
+            NodeFlags::empty(),
+            "a file with extended attributes is an ordinary file"
+        );
+        assert_eq!(
+            node_flags_from_ntfs_attributes(
+                HAS_EXTENDED_ATTRIBUTES | RECALL_ON_DATA_ACCESS,
+                Some(0x9000_601A),
+                false
+            ),
+            NodeFlags::CLOUD_PLACEHOLDER,
+            "a cloud file with extended attributes is still a placeholder"
         );
     }
 
