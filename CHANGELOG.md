@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7 - 2026-12-03
+### What's new
+- The fast scan no longer hides your user folder. Folders that Windows tags with extra security information, such as `C:\Users\<you>`, `Downloads` or folders you created, were mistaken for online-only cloud folders, so the treemap showed `Users` as one empty block and their contents were left out. They now show normally, and the cloud file counts in the scan details are no longer inflated.
+
 ## 0.2.6 - 2026-12-03
 ### What's new
 - Folders that contain a sparse file no longer look far bigger than they are. Some programs reserve hundreds of gigabytes for a cache or database without writing it, which could make a folder, the treemap and the scan total larger than the whole drive. Such files now count only the space they really take on disk; the file itself still shows its full length and a "Sparse" badge.
