@@ -15,6 +15,10 @@ const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 
 const REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
 const REPARSE_TAG_LX_SYMLINK: u32 = 0xA000_001D;
+/// Windows Overlay Filter compression (`compact /exe`, `CompactOS`). The real content sits in the
+/// `WofCompressedData` stream and the unnamed stream is an empty sparse stub, so the file must
+/// not count as sparse: that would shrink it to nothing in folder totals.
+const REPARSE_TAG_WOF: u32 = 0x8000_0017;
 /// Name surrogate tags (junctions, mount points, symlinks) stand for another location.
 const REPARSE_TAG_NAME_SURROGATE_BIT: u32 = 0x2000_0000;
 
@@ -30,7 +34,10 @@ pub(crate) fn node_flags_from_ntfs_attributes(
     let mut flags = NodeFlags::empty();
     flags.set(NodeFlags::HIDDEN, file_attributes & HIDDEN != 0);
     flags.set(NodeFlags::SYSTEM, file_attributes & SYSTEM != 0);
-    flags.set(NodeFlags::SPARSE, file_attributes & SPARSE_FILE != 0);
+    flags.set(
+        NodeFlags::SPARSE,
+        file_attributes & SPARSE_FILE != 0 && reparse_tag != Some(REPARSE_TAG_WOF),
+    );
     flags.set(NodeFlags::COMPRESSED, file_attributes & COMPRESSED != 0);
 
     let cloud_attributes = if is_directory {
@@ -91,6 +98,19 @@ mod tests {
             node_flags_from_ntfs_attributes(RECALL_ON_DATA_ACCESS, Some(0x9000_601A), true),
             NodeFlags::empty(),
             "a synced cloud folder is an ordinary folder"
+        );
+    }
+
+    #[test]
+    fn a_wof_compressed_file_is_not_sparse() {
+        assert_eq!(
+            node_flags_from_ntfs_attributes(SPARSE_FILE, None, false),
+            NodeFlags::SPARSE
+        );
+        assert_eq!(
+            node_flags_from_ntfs_attributes(SPARSE_FILE, Some(REPARSE_TAG_WOF), false),
+            NodeFlags::empty(),
+            "its sparse unnamed stream is only a stub for the compressed data"
         );
     }
 
