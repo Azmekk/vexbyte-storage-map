@@ -22,6 +22,7 @@ use ::windows::Win32::Storage::FileSystem::{
 };
 use ::windows::core::PCWSTR;
 
+use super::compressed_file_size::query_size_on_disk;
 use super::file_attributes::entry_flags_from_attributes;
 use super::file_time::filetime_to_system_time;
 use super::io_error::to_io_error;
@@ -29,7 +30,7 @@ use super::owned_handle::OwnedHandle;
 use super::path_encoding::to_extended_length_wide_path;
 use crate::file_identity::FileIdentity;
 use crate::file_tree::NodeKind;
-use crate::folder_walk::{DirectoryEntry, DirectoryListError};
+use crate::folder_walk::{DirectoryEntry, DirectoryListError, EntryFlags};
 
 /// 64 KiB holds several hundred entries per call; larger buffers do not reduce the call count
 /// noticeably because the file system fills at most one internal directory block per call.
@@ -72,9 +73,36 @@ pub(crate) fn list_directory(
             if decoded_name == "." || decoded_name == ".." {
                 continue;
             }
-            on_entry(raw_entry.to_directory_entry(&decoded_name, volume_id));
+            let mut entry = raw_entry.to_directory_entry(&decoded_name, volume_id);
+            if may_hide_its_size_on_disk(&entry)
+                && let Some(size_on_disk) = query_size_on_disk(&directory_path.join(entry.name))
+            {
+                entry.allocated_size = size_on_disk;
+            }
+            on_entry(entry);
         }
     }
+}
+
+/// NTFS keeps the content of a small file inside its MFT record, where it takes no clusters, so
+/// an allocation of 0 is correct for files up to the largest record size (4 KiB).
+const LARGEST_RESIDENT_FILE_SIZE: u64 = 4096;
+
+/// True for a larger file the listing reports with nothing allocated. That is what a
+/// WOF-compressed file (`compact /exe`, `CompactOS`) looks like: the overlay filter hides its
+/// reparse point from listings, and only the empty unnamed stream is described. Such files are
+/// rare, so asking for each one's real size on disk costs little. Cloud placeholders are never
+/// asked about, and a sparse file's allocation is already right.
+fn may_hide_its_size_on_disk(entry: &DirectoryEntry<'_>) -> bool {
+    let reports_its_allocation = EntryFlags::CLOUD_PLACEHOLDER
+        | EntryFlags::SPARSE
+        | EntryFlags::SYMLINK
+        | EntryFlags::JUNCTION
+        | EntryFlags::INACCESSIBLE;
+    entry.kind == NodeKind::File
+        && entry.allocated_size == 0
+        && entry.logical_size > LARGEST_RESIDENT_FILE_SIZE
+        && !entry.flags.intersects(reports_its_allocation)
 }
 
 fn open_directory_for_listing(directory_path: &Path) -> io::Result<OwnedHandle> {
@@ -345,5 +373,67 @@ mod tests {
         buffer[name_length_offset..name_length_offset + 4].copy_from_slice(&5000_u32.to_le_bytes());
 
         assert_eq!(RawDirectoryEntries::new(&buffer).count(), 0);
+    }
+
+    fn file_entry(
+        logical_size: u64,
+        allocated_size: u64,
+        flags: EntryFlags,
+    ) -> DirectoryEntry<'static> {
+        DirectoryEntry {
+            name: "file.bin",
+            kind: NodeKind::File,
+            logical_size,
+            allocated_size,
+            modified_time: std::time::UNIX_EPOCH,
+            identity: None,
+            flags,
+        }
+    }
+
+    #[test]
+    fn asks_for_the_size_on_disk_only_of_larger_files_without_allocation() {
+        let none = EntryFlags::empty();
+
+        assert!(may_hide_its_size_on_disk(&file_entry(2_600_000, 0, none)));
+        assert!(
+            !may_hide_its_size_on_disk(&file_entry(700, 0, none)),
+            "a small file stored in its MFT record really takes no clusters"
+        );
+        assert!(!may_hide_its_size_on_disk(&file_entry(
+            2_600_000, 2_600_960, none
+        )));
+        assert!(
+            !may_hide_its_size_on_disk(&file_entry(2_600_000, 0, EntryFlags::CLOUD_PLACEHOLDER)),
+            "cloud placeholders are never touched"
+        );
+        assert!(!may_hide_its_size_on_disk(&file_entry(
+            2_600_000,
+            0,
+            EntryFlags::SPARSE
+        )));
+        assert!(!may_hide_its_size_on_disk(&DirectoryEntry {
+            kind: NodeKind::Directory,
+            ..file_entry(2_600_000, 0, none)
+        }));
+    }
+
+    #[test]
+    fn reads_the_size_on_disk_of_an_ordinary_file() {
+        let directory =
+            std::env::temp_dir().join(format!("vexbyte-size-on-disk-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file_path = directory.join("plain.bin");
+        std::fs::write(&file_path, vec![7_u8; 10_000]).unwrap();
+
+        let size_on_disk = query_size_on_disk(&file_path);
+        let missing = query_size_on_disk(&directory.join("missing.bin"));
+        std::fs::remove_dir_all(&directory).unwrap();
+
+        assert!(
+            size_on_disk.is_some_and(|size| size >= 10_000),
+            "{size_on_disk:?}"
+        );
+        assert_eq!(missing, None);
     }
 }

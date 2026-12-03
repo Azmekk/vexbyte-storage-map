@@ -1,6 +1,7 @@
 //! The Windows backend: safe wrappers around every Win32 call this crate makes. No other module
 //! uses `unsafe`, and no `windows::` type leaves this module.
 
+mod compressed_file_size;
 mod directory_listing;
 mod disk_space;
 mod dos_device_name;
