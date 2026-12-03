@@ -1,36 +1,20 @@
 import { compareVersions } from "./compareVersions";
 
-export const UPDATE_CHECK_INTERVAL_MILLISECONDS = 24 * 60 * 60 * 1000;
+/** How often the app asks GitHub again while it stays open, after the check on launch. */
+export const UPDATE_CHECK_INTERVAL_MILLISECONDS = 10 * 60 * 1000;
 
 /**
- * Whether to ask GitHub again: never asked before, a day has passed, or the clock went back so
- * the stored time lies in the future.
+ * Whether to show the update dialog for `latestVersion`: not for the version the user skipped,
+ * nor for the one they already closed the dialog for since the app started.
  */
-export function shouldCheckForUpdateNow(
-  lastCheckedAtUnixMilliseconds: number | null,
-  nowUnixMilliseconds: number,
+export function shouldOfferUpdate(
+  latestVersion: string,
+  skippedVersion: string | null,
+  dismissedVersion: string | null,
 ): boolean {
-  if (lastCheckedAtUnixMilliseconds === null) {
-    return true;
-  }
-
-  const elapsedMilliseconds = nowUnixMilliseconds - lastCheckedAtUnixMilliseconds;
-  return elapsedMilliseconds < 0 || elapsedMilliseconds >= UPDATE_CHECK_INTERVAL_MILLISECONDS;
-}
-
-/** Reads a stored timestamp; anything that is not a whole, positive number counts as missing. */
-export function parseStoredTimestamp(storedValue: string | null): number | null {
-  if (storedValue === null || !/^\d+$/.test(storedValue)) {
-    return null;
-  }
-
-  const timestamp = Number(storedValue);
-  return Number.isSafeInteger(timestamp) && timestamp > 0 ? timestamp : null;
-}
-
-/** Whether to show the update dialog for `latestVersion`, unless the user skipped exactly it. */
-export function shouldOfferUpdate(latestVersion: string, skippedVersion: string | null): boolean {
-  return skippedVersion === null || compareVersions(latestVersion, skippedVersion) !== 0;
+  return [skippedVersion, dismissedVersion].every(
+    (version) => version === null || compareVersions(latestVersion, version) !== 0,
+  );
 }
 
 export type VersionChangeSinceLastRun =

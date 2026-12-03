@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareVersions } from "./compareVersions";
-import {
-  describeVersionChangeSinceLastRun,
-  parseStoredTimestamp,
-  shouldCheckForUpdateNow,
-  shouldOfferUpdate,
-  UPDATE_CHECK_INTERVAL_MILLISECONDS,
-} from "./updateCheckDecisions";
+import { describeVersionChangeSinceLastRun, shouldOfferUpdate } from "./updateCheckDecisions";
 import { changelogUrlForVersion, DOWNLOAD_PAGE_URL } from "./updateLinks";
 
 describe("compareVersions", () => {
@@ -29,41 +23,17 @@ describe("compareVersions", () => {
   });
 });
 
-describe("shouldCheckForUpdateNow", () => {
-  const now = 1_800_000_000_000;
-
-  it("checks when it never checked before", () => {
-    expect(shouldCheckForUpdateNow(null, now)).toBe(true);
-  });
-
-  it("checks at most once a day", () => {
-    expect(shouldCheckForUpdateNow(now - 60_000, now)).toBe(false);
-    expect(shouldCheckForUpdateNow(now - UPDATE_CHECK_INTERVAL_MILLISECONDS + 1, now)).toBe(false);
-    expect(shouldCheckForUpdateNow(now - UPDATE_CHECK_INTERVAL_MILLISECONDS, now)).toBe(true);
-  });
-
-  it("checks when the stored time lies in the future", () => {
-    expect(shouldCheckForUpdateNow(now + 60_000, now)).toBe(true);
-  });
-});
-
-describe("parseStoredTimestamp", () => {
-  it("reads whole positive numbers and drops everything else", () => {
-    expect(parseStoredTimestamp("1800000000000")).toBe(1_800_000_000_000);
-    expect(parseStoredTimestamp(null)).toBeNull();
-    expect(parseStoredTimestamp("")).toBeNull();
-    expect(parseStoredTimestamp("soon")).toBeNull();
-    expect(parseStoredTimestamp("-5")).toBeNull();
-    expect(parseStoredTimestamp("0")).toBeNull();
-    expect(parseStoredTimestamp("99999999999999999999")).toBeNull();
-  });
-});
-
 describe("shouldOfferUpdate", () => {
   it("offers every version except the one the user skipped", () => {
-    expect(shouldOfferUpdate("0.2.0", null)).toBe(true);
-    expect(shouldOfferUpdate("0.2.0", "0.2.0")).toBe(false);
-    expect(shouldOfferUpdate("0.3.0", "0.2.0")).toBe(true);
+    expect(shouldOfferUpdate("0.2.0", null, null)).toBe(true);
+    expect(shouldOfferUpdate("0.2.0", "0.2.0", null)).toBe(false);
+    expect(shouldOfferUpdate("0.3.0", "0.2.0", null)).toBe(true);
+  });
+
+  it("does not offer again a version closed since the app started, but offers a newer one", () => {
+    expect(shouldOfferUpdate("0.2.0", null, "0.2.0")).toBe(false);
+    expect(shouldOfferUpdate("v0.2.0", null, "0.2.0")).toBe(false);
+    expect(shouldOfferUpdate("0.2.1", null, "0.2.0")).toBe(true);
   });
 });
 

@@ -1,6 +1,3 @@
-import { parseStoredTimestamp } from "./updateCheckDecisions";
-
-const LAST_UPDATE_CHECK_STORAGE_KEY = "vsm.lastUpdateCheckAt";
 const SKIPPED_VERSION_STORAGE_KEY = "vsm.skippedUpdateVersion";
 const LAST_SEEN_VERSION_STORAGE_KEY = "vsm.lastSeenAppVersion";
 
@@ -21,14 +18,6 @@ function storeValue(key: string, value: string): void {
   } catch {
     // See above: the value then lasts for this session only.
   }
-}
-
-export function readLastUpdateCheckAt(): number | null {
-  return parseStoredTimestamp(readStoredValue(LAST_UPDATE_CHECK_STORAGE_KEY));
-}
-
-export function storeLastUpdateCheckAt(unixMilliseconds: number): void {
-  storeValue(LAST_UPDATE_CHECK_STORAGE_KEY, String(Math.trunc(unixMilliseconds)));
 }
 
 export function readSkippedUpdateVersion(): string | null {
